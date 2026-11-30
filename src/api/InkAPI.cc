@@ -165,6 +165,9 @@ TSReturnCode sdk_sanity_check_mbuffer(TSMBuffer bufp);
 namespace
 {
 
+void apply_http_config(NetVCOptions &opt);
+void apply_ssl_config(NetVCOptions &opt, TSVerifyOriginCertFields verify_origin_cert_fields);
+
 DbgCtl dbg_ctl_plugin{"plugin"};
 DbgCtl dbg_ctl_parent_select{"parent_select"};
 DbgCtl dbg_ctl_iocore_net{"iocore_net"};
@@ -6669,14 +6672,8 @@ TSNetConnect(TSCont contp, sockaddr const *destination)
   sdk_assert(sdk_sanity_check_continuation(contp) == TS_SUCCESS);
   sdk_assert(ats_is_ip(destination));
 
-  HttpConfigParams *http_config_param = HttpConfig::acquire();
-  NetVCOptions      opt;
-  if (http_config_param) {
-    opt.set_sock_param(http_config_param->oride.sock_recv_buffer_size_out, http_config_param->oride.sock_send_buffer_size_out,
-                       http_config_param->oride.sock_option_flag_out, http_config_param->oride.sock_packet_mark_out,
-                       http_config_param->oride.sock_packet_tos_out);
-    HttpConfig::release(http_config_param);
-  }
+  NetVCOptions opt;
+  apply_http_config(opt);
 
   FORCE_PLUGIN_SCOPED_MUTEX(contp);
 
@@ -6685,13 +6682,9 @@ TSNetConnect(TSCont contp, sockaddr const *destination)
 
 namespace
 {
-struct NetConnectOptions {
-  IpEndpoint               source;
-  std::string              sni_hostname;
+struct NetConnectOptions : NetVCOptions {
   uint32_t                 flags                     = TS_NET_CONNECT_FLAGS_NONE;
   TSVerifyOriginCertFields verify_origin_cert_fields = TS_VERIFY_ORIGIN_CERT_INHERIT;
-
-  NetConnectOptions() { ats_ip_invalidate(&source); }
 };
 
 NetConnectOptions *
@@ -6715,22 +6708,35 @@ TSNetConnectOptionsDestroy(TSNetConnectOptions options) noexcept
 }
 
 void
-TSNetConnectOptionsSourceSet(TSNetConnectOptions options, sockaddr const *source)
+TSNetConnectOptionsSourceSet(TSNetConnectOptions options, sockaddr const *source, TSNetBindMode mode)
 {
   NetConnectOptions *o = net_connect_options_cast(options);
 
   if (source == nullptr) {
-    ats_ip_invalidate(&o->source);
+    o->local_ip.invalidate();
+    o->local_port   = 0;
+    o->addr_binding = NetVCOptions::ANY_ADDR;
   } else {
     sdk_assert(ats_is_ip(source));
-    o->source.assign(source);
+    sdk_assert(mode == TS_NET_BIND_INTERFACE || mode == TS_NET_BIND_TRANSPARENT);
+    o->local_ip.assign(source);
+    o->local_port   = ats_ip_port_host_order(source);
+    o->addr_binding = mode == TS_NET_BIND_TRANSPARENT ? NetVCOptions::FOREIGN_ADDR : NetVCOptions::INTF_ADDR;
   }
 }
 
 void
 TSNetConnectOptionsSniHostnameSet(TSNetConnectOptions options, char const *sni_hostname)
 {
-  net_connect_options_cast(options)->sni_hostname = sni_hostname ? sni_hostname : "";
+  NetConnectOptions *o = net_connect_options_cast(options);
+
+  if (sni_hostname == nullptr || sni_hostname[0] == '\0') {
+    o->set_sni_servername(nullptr, 0);
+    o->set_ssl_servername(nullptr);
+  } else {
+    o->set_sni_servername(sni_hostname, strlen(sni_hostname));
+    o->set_ssl_servername(sni_hostname);
+  }
 }
 
 void
@@ -6756,8 +6762,29 @@ TSNetConnect(TSCont contp, sockaddr const *destination, TSNetConnectOptions opti
 
   sdk_assert(sdk_sanity_check_continuation(contp) == TS_SUCCESS);
   sdk_assert(ats_is_ip(destination));
-  NetVCOptions opt;
 
+  NetVCOptions opt;
+  opt = *net_options;
+  if (opt.local_ip.isValid()) {
+    sdk_assert(opt.local_ip.family() == destination->sa_family);
+  }
+
+  apply_http_config(opt);
+  if (net_options->flags & TS_NET_CONNECT_FLAGS_USE_TLS) {
+    apply_ssl_config(opt, net_options->verify_origin_cert_fields);
+    FORCE_PLUGIN_SCOPED_MUTEX(contp);
+    return reinterpret_cast<TSAction>(sslNetProcessor.connect_re(reinterpret_cast<INKContInternal *>(contp), destination, opt));
+  } else {
+    FORCE_PLUGIN_SCOPED_MUTEX(contp);
+    return reinterpret_cast<TSAction>(netProcessor.connect_re(reinterpret_cast<INKContInternal *>(contp), destination, opt));
+  }
+}
+
+namespace
+{
+void
+apply_http_config(NetVCOptions &opt)
+{
   HttpConfigParams *http_config_param = HttpConfig::acquire();
 
   if (http_config_param) {
@@ -6766,51 +6793,39 @@ TSNetConnect(TSCont contp, sockaddr const *destination, TSNetConnectOptions opti
                        http_config_param->oride.sock_packet_tos_out);
     HttpConfig::release(http_config_param);
   }
-
-  if (net_options->source.isValid()) {
-    sdk_assert(net_options->source.family() == destination->sa_family);
-    opt.addr_binding =
-      (net_options->flags & TS_NET_CONNECT_FLAGS_USE_TRANSPARENT_SOURCE) ? NetVCOptions::FOREIGN_ADDR : NetVCOptions::INTF_ADDR;
-    opt.local_ip.assign(&net_options->source.sa);
-    opt.local_port = ats_ip_port_host_order(&net_options->source);
-  }
-  FORCE_PLUGIN_SCOPED_MUTEX(contp);
-  if (net_options->flags & TS_NET_CONNECT_FLAGS_USE_TLS) {
-    SSLConfigParams *params = SSLConfig::acquire();
-    sdk_assert(params != nullptr);
-
-    if (!net_options->sni_hostname.empty()) {
-      opt.set_sni_servername(net_options->sni_hostname.data(), net_options->sni_hostname.size());
-      opt.set_ssl_servername(net_options->sni_hostname.c_str());
-    }
-    if (net_options->verify_origin_cert_fields != TS_VERIFY_ORIGIN_CERT_NONE) {
-      // Set based on the current values of proxy.config.ssl.client.verify.server.policy
-      //  and proxy.config.ssl.client.verify.server.properties
-      opt.verifyServerPolicy = params->verifyServerPolicy;
-      switch (net_options->verify_origin_cert_fields) {
-      case TS_VERIFY_ORIGIN_CERT_INHERIT:
-        opt.verifyServerProperties = params->verifyServerProperties;
-        break;
-      case TS_VERIFY_ORIGIN_CERT_SIGNATURE:
-        opt.verifyServerProperties = YamlSNIConfig::Property::SIGNATURE_MASK;
-        break;
-      case TS_VERIFY_ORIGIN_CERT_NAME:
-        opt.verifyServerProperties = YamlSNIConfig::Property::NAME_MASK;
-        break;
-      case TS_VERIFY_ORIGIN_CERT_ALL:
-        opt.verifyServerProperties = YamlSNIConfig::Property::ALL_MASK;
-        break;
-      default:
-        opt.verifyServerProperties = YamlSNIConfig::Property::NONE;
-        break;
-      }
-    }
-    SSLConfig::release(params);
-    return reinterpret_cast<TSAction>(sslNetProcessor.connect_re(reinterpret_cast<INKContInternal *>(contp), destination, opt));
-  } else {
-    return reinterpret_cast<TSAction>(netProcessor.connect_re(reinterpret_cast<INKContInternal *>(contp), destination, opt));
-  }
 }
+
+void
+apply_ssl_config(NetVCOptions &opt, TSVerifyOriginCertFields verify_origin_cert_fields)
+{
+  SSLConfigParams *params = SSLConfig::acquire();
+  sdk_assert(params != nullptr);
+
+  if (verify_origin_cert_fields != TS_VERIFY_ORIGIN_CERT_NONE) {
+    // Set based on the current values of proxy.config.ssl.client.verify.server.policy
+    //  and proxy.config.ssl.client.verify.server.properties
+    opt.verifyServerPolicy = params->verifyServerPolicy;
+    switch (verify_origin_cert_fields) {
+    case TS_VERIFY_ORIGIN_CERT_INHERIT:
+      opt.verifyServerProperties = params->verifyServerProperties;
+      break;
+    case TS_VERIFY_ORIGIN_CERT_SIGNATURE:
+      opt.verifyServerProperties = YamlSNIConfig::Property::SIGNATURE_MASK;
+      break;
+    case TS_VERIFY_ORIGIN_CERT_NAME:
+      opt.verifyServerProperties = YamlSNIConfig::Property::NAME_MASK;
+      break;
+    case TS_VERIFY_ORIGIN_CERT_ALL:
+      opt.verifyServerProperties = YamlSNIConfig::Property::ALL_MASK;
+      break;
+    default:
+      opt.verifyServerProperties = YamlSNIConfig::Property::NONE;
+      break;
+    }
+  }
+  SSLConfig::release(params);
+}
+} // namespace
 
 TSAction
 TSNetConnectTransparent(TSCont contp, sockaddr const *client_addr, sockaddr const *server_addr)

@@ -2240,9 +2240,13 @@ enum TSVerifyOriginCertFields {
 };
 
 enum TSNetConnectFlags : uint32_t {
-  TS_NET_CONNECT_FLAGS_NONE                   = 0,
-  TS_NET_CONNECT_FLAGS_USE_TLS                = 1 << 0, ///< Connect with TLS.
-  TS_NET_CONNECT_FLAGS_USE_TRANSPARENT_SOURCE = 1 << 1, ///< Bind source with IP_TRANSPARENT so it need not be a local address.
+  TS_NET_CONNECT_FLAGS_NONE    = 0,
+  TS_NET_CONNECT_FLAGS_USE_TLS = 1 << 0, ///< Connect with TLS.
+};
+
+enum TSNetBindMode {
+  TS_NET_BIND_INTERFACE,   ///< Bind an address of the host.
+  TS_NET_BIND_TRANSPARENT, ///< Bind with IP_TRANSPARENT on TPROXY builds, so the address need not be of the host.
 };
 
 /** Allocates a set of connection options for TSNetConnect.
@@ -2294,33 +2298,39 @@ void TSNetConnectOptionsDestroy(TSNetConnectOptions options) noexcept;
  * port. Otherwise each connection is bound to @p source, including its port,
  * as if by @c bind(2); a port of 0 lets the operating system choose an unused
  * port. If the bind fails, @c contp of TSNetConnect receives
- * @c TS_EVENT_NET_CONNECT_FAILED. Unless
- * @c TS_NET_CONNECT_FLAGS_USE_TRANSPARENT_SOURCE is set, @p source must be
- * an address of the host for the bind to succeed.
+ * @c TS_EVENT_NET_CONNECT_FAILED.
+ *
+ * With @c TS_NET_BIND_INTERFACE, @p source must be an address of the host
+ * for the bind to succeed. With @c TS_NET_BIND_TRANSPARENT on builds with
+ * TPROXY support, @p source may be any address, but without @c CAP_NET_ADMIN
+ * @c contp may receive @c TS_EVENT_NET_CONNECT_FAILED. On other builds the
+ * two modes behave the same.
  *
  * TSNetConnect requires a set source to have the same address family as its
  * destination.
  *
  * @param[in,out] options The options to modify.
  * @param[in]     source  The local address to bind to, or null to unset it.
+ * @param[in]     mode    How to bind @p source. Ignored if @p source is null.
  *
  * @pre @p options was returned by TSNetConnectOptionsCreate and has not been
  *      destroyed.
  * @pre @p source is null, or points to a complete @c sockaddr_in or
  *      @c sockaddr_in6.
+ * @pre If @p source is not null, @p mode is a @c TSNetBindMode enumerator.
  *
- * @post The source of @p options is a copy of the address at @p source, replacing any
- *       previous one, or is unset if @p source is null. @p source need not
- *       outlive the call.
+ * @post The source of @p options is a copy of the address and port at
+ *       @p source, bound by @p mode, replacing any previous source. If
+ *       @p source is null, the source is unset. @p source need not outlive
+ *       the call.
  *
  * @par Thread Safety
  *   Must not run concurrently with any other function on the same
  *   @p options. Calls on distinct options are independent.
  *
- * @see TSNetConnectOptionsFlagsSet
  * @see TSNetConnect
  */
-void TSNetConnectOptionsSourceSet(TSNetConnectOptions options, struct sockaddr const *source);
+void TSNetConnectOptionsSourceSet(TSNetConnectOptions options, struct sockaddr const *source, TSNetBindMode mode);
 
 /** Sets the server name that TSNetConnect uses for TLS connections.
  *
@@ -2356,12 +2366,10 @@ void TSNetConnectOptionsSniHostnameSet(TSNetConnectOptions options, char const *
  *
  * Without @c TS_NET_CONNECT_FLAGS_USE_TLS, TSNetConnect makes a plain TCP
  * connection and ignores the SNI hostname and certificate verification
- * options. @c TS_NET_CONNECT_FLAGS_USE_TRANSPARENT_SOURCE has no effect if
- * no source is set or if Traffic Server was built without TPROXY support.
+ * options.
  *
  * @param[in,out] options The options to modify.
- * @param[in]     flags   A bitwise OR of @c TSNetConnectFlags values, or
- *                        @c TS_NET_CONNECT_FLAGS_NONE.
+ * @param[in]     flags   A bitwise OR of @c TSNetConnectFlags values.
  *
  * @pre @p options was returned by TSNetConnectOptionsCreate and has not been
  *      destroyed.
@@ -2374,7 +2382,6 @@ void TSNetConnectOptionsSniHostnameSet(TSNetConnectOptions options, char const *
  *   Must not run concurrently with any other function on the same
  *   @p options. Calls on distinct options are independent.
  *
- * @see TSNetConnectOptionsSourceSet
  * @see TSNetConnectOptionsSniHostnameSet
  * @see TSNetConnectOptionsVerifyOriginCertFieldsSet
  * @see TSNetConnect

@@ -32,7 +32,7 @@ Synopsis
 .. function:: TSAction TSNetConnect(TSCont contp, sockaddr const * destination, TSNetConnectOptions options)
 .. function:: TSNetConnectOptions TSNetConnectOptionsCreate()
 .. function:: void TSNetConnectOptionsDestroy(TSNetConnectOptions options) noexcept
-.. function:: void TSNetConnectOptionsSourceSet(TSNetConnectOptions options, sockaddr const * source)
+.. function:: void TSNetConnectOptionsSourceSet(TSNetConnectOptions options, sockaddr const * source, TSNetBindMode mode)
 .. function:: void TSNetConnectOptionsSniHostnameSet(TSNetConnectOptions options, char const * sni_hostname)
 .. function:: void TSNetConnectOptionsFlagsSet(TSNetConnectOptions options, uint32_t flags)
 .. function:: void TSNetConnectOptionsVerifyOriginCertFieldsSet(TSNetConnectOptions options, TSVerifyOriginCertFields fields)
@@ -72,7 +72,8 @@ set is destroyed, it must not be passed to any function. Each option has a
 setter, and each setter replaces the option's previous value:
 
 ``source``
-   Set by :func:`TSNetConnectOptionsSourceSet`. Default: unset.
+   Set by :func:`TSNetConnectOptionsSourceSet`, together with how it is bound.
+   Default: unset.
 
 ``sni_hostname``
    Set by :func:`TSNetConnectOptionsSniHostnameSet` from a null-terminated
@@ -98,21 +99,23 @@ before :arg:`contp` is called back.
 ``TS_NET_CONNECT_FLAGS_USE_TLS``
    Connect with TLS.
 
-``TS_NET_CONNECT_FLAGS_USE_TRANSPARENT_SOURCE``
-   Bind ``source`` transparently, as described below.
-
-If ``source`` is ``NULL``, the operating system chooses the source address and
+If ``source`` is unset, the operating system chooses the source address and
 port. Otherwise, the connection is bound on the host to ``source``, including
 its port, as if by :manpage:`bind(2)`. A port of 0 lets the operating system
 choose an unused local port. If the socket cannot be bound, :arg:`contp`
-receives ``TS_EVENT_NET_CONNECT_FAILED``.
+receives ``TS_EVENT_NET_CONNECT_FAILED``. :arg:`mode` selects how ``source`` is
+bound:
 
-With ``TS_NET_CONNECT_FLAGS_USE_TRANSPARENT_SOURCE``, on builds with TPROXY
-support ``IP_TRANSPARENT`` is set on the socket before it is bound, so
-``source`` need not be an address of the host. Setting ``IP_TRANSPARENT`` may
-require ``CAP_NET_ADMIN``. On builds without TPROXY support, ``source`` is
-bound as if the flag were not set. The flag is ignored if ``source`` is
-``NULL``.
+``TS_NET_BIND_INTERFACE``
+   ``source`` must be an address of the host.
+
+``TS_NET_BIND_TRANSPARENT``
+   On builds with TPROXY support, ``IP_TRANSPARENT`` is set on the socket before
+   it is bound, so ``source`` need not be an address of the host. Setting
+   ``IP_TRANSPARENT`` may require ``CAP_NET_ADMIN``. On builds without TPROXY
+   support, this is the same as ``TS_NET_BIND_INTERFACE``.
+
+:arg:`mode` is ignored when :arg:`source` is ``NULL``.
 
 Without ``TS_NET_CONNECT_FLAGS_USE_TLS``, ``sni_hostname`` and
 ``verify_origin_cert_fields`` are ignored. With it:
@@ -179,6 +182,8 @@ For the setters and :func:`TSNetConnectOptionsDestroy`:
    destroyed. :func:`TSNetConnectOptionsDestroy` also accepts ``NULL``.
 *  :arg:`source` is ``NULL`` or points to a complete ``sockaddr_in`` or
    ``sockaddr_in6``.
+*  If :arg:`source` is non-null, :arg:`mode` is a ``TSNetBindMode``
+   enumerator.
 *  :arg:`flags` has no bits set other than ``TSNetConnectFlags`` values.
 *  :arg:`fields` is a ``TSVerifyOriginCertFields`` enumerator.
 
@@ -191,6 +196,17 @@ Call :func:`TSNetConnect` only from an ``ET_NET`` thread; this rules out
 back holding that mutex. Hold :arg:`contp`'s mutex across the call if you will
 use the returned action. Otherwise the callback can run on another thread as
 soon as the call returns.
+
+:func:`TSNetConnect` reads the configuration it uses when it is called, not
+when the options are set. That is the ``proxy.config.net.sock_*_out`` socket
+options and, with ``TS_NET_CONNECT_FLAGS_USE_TLS``,
+:ts:cv:`proxy.config.ssl.client.verify.server.policy` and
+:ts:cv:`proxy.config.ssl.client.verify.server.properties`. The call
+synchronizes with configuration reloads: if Traffic Server finishes applying a
+reload before :func:`TSNetConnect` is called, the connection uses the reloaded
+values. Other TLS settings, such as the client certificate and the CA bundle,
+are read when the handshake starts, so a reload between the call and the
+handshake can mix values from before and after it.
 
 :func:`TSNetConnectOptionsCreate` may be called from any thread, including
 during ``TSPluginInit``. A set of options has no internal locking: no two
