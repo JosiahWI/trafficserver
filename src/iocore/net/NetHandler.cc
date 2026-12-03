@@ -68,7 +68,7 @@ NetHandler::startIO(NetEvent *ne)
   }
 
   if (ne->read.triggered == 1) {
-    read_ready_list.enqueue(ne);
+    run_queue.read_ready_list.enqueue(ne);
   }
   ne->nh = this;
   return res;
@@ -81,14 +81,14 @@ NetHandler::stopIO(NetEvent *ne)
 
   ne->ep.stop();
 
-  read_ready_list.remove(ne);
-  write_ready_list.remove(ne);
+  run_queue.read_ready_list.remove(ne);
+  run_queue.write_ready_list.remove(ne);
   if (ne->read.in_enabled_list) {
-    read_enable_list.remove(ne);
+    run_queue.read_enable_list.remove(ne);
     ne->read.in_enabled_list = 0;
   }
   if (ne->write.in_enabled_list) {
-    write_enable_list.remove(ne);
+    run_queue.write_enable_list.remove(ne);
     ne->write.in_enabled_list = 0;
   }
   if (ne->handoff.load() & NetEvent::HANDOFF_QUEUED) {
@@ -322,7 +322,7 @@ NetHandler::process_enabled_list()
 
   process_handoffs();
 
-  SListM(NetEvent, NetState, read, enable_link) rq(read_enable_list.popall());
+  SListM(NetEvent, NetState, read, enable_link) rq(run_queue.read_enable_list.popall());
   while ((ne = rq.pop())) {
     // A closed NetEvent is only passing through to be freed, and a migrated one
     // has already had ep.stop() clear its event loop.
@@ -332,11 +332,11 @@ NetHandler::process_enabled_list()
     }
     ne->read.in_enabled_list = 0;
     if ((ne->read.enabled && ne->read.triggered) || ne->closed) {
-      read_ready_list.in_or_enqueue(ne);
+      run_queue.read_ready_list.in_or_enqueue(ne);
     }
   }
 
-  SListM(NetEvent, NetState, write, enable_link) wq(write_enable_list.popall());
+  SListM(NetEvent, NetState, write, enable_link) wq(run_queue.write_enable_list.popall());
   while ((ne = wq.pop())) {
     if (!ne->closed) {
       ne->ep.modify(EVENTIO_WRITE);
@@ -344,7 +344,7 @@ NetHandler::process_enabled_list()
     }
     ne->write.in_enabled_list = 0;
     if ((ne->write.enabled && ne->write.triggered) || ne->closed) {
-      write_ready_list.in_or_enqueue(ne);
+      run_queue.write_ready_list.in_or_enqueue(ne);
     }
   }
 }
@@ -359,7 +359,7 @@ NetHandler::process_ready_list()
 
 #if defined(USE_EDGE_TRIGGER)
   // NetEvent *
-  while ((ne = read_ready_list.dequeue())) {
+  while ((ne = run_queue.read_ready_list.dequeue())) {
     // Initialize the thread-local continuation flags
     set_cont_flags(ne->get_control_flags());
     if (ne->closed) {
@@ -367,21 +367,21 @@ NetHandler::process_ready_list()
     } else if (ne->read.enabled && ne->read.triggered) {
       ne->net_read_io(this);
     } else if (!ne->read.enabled) {
-      read_ready_list.remove(ne);
+      run_queue.read_ready_list.remove(ne);
     }
   }
-  while ((ne = write_ready_list.dequeue())) {
+  while ((ne = run_queue.write_ready_list.dequeue())) {
     set_cont_flags(ne->get_control_flags());
     if (ne->closed) {
       free_netevent(ne);
     } else if (ne->write.enabled && ne->write.triggered) {
       ne->net_write_io(this);
     } else if (!ne->write.enabled) {
-      write_ready_list.remove(ne);
+      run_queue.write_ready_list.remove(ne);
     }
   }
 #else  /* !USE_EDGE_TRIGGER */
-  while ((ne = read_ready_list.dequeue())) {
+  while ((ne = run_queue.read_ready_list.dequeue())) {
     set_cont_flags(ne->get_control_flags());
     if (ne->closed)
       free_netevent(ne);
@@ -390,7 +390,7 @@ NetHandler::process_ready_list()
     else if (!ne->read.enabled)
       ne->ep.modify(-EVENTIO_READ);
   }
-  while ((ne = write_ready_list.dequeue())) {
+  while ((ne = run_queue.write_ready_list.dequeue())) {
     set_cont_flags(ne->get_control_flags());
     if (ne->closed)
       free_netevent(ne);
