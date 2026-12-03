@@ -50,21 +50,6 @@ DbgCtl dbg_ctl_iocore_net{"iocore_net"};
 } // end anonymous namespace
 
 //
-// Reschedule a UnixNetVConnection by moving it
-// onto or off of the ready_list
-//
-static inline void
-write_reschedule(NetHandler *nh, UnixNetVConnection *vc)
-{
-  vc->ep.refresh(EVENTIO_WRITE);
-  if (vc->write.triggered && vc->write.enabled) {
-    nh->run_queue.write_ready_list.in_or_enqueue(vc);
-  } else {
-    nh->run_queue.write_ready_list.remove(vc);
-  }
-}
-
-//
 // Signal an event
 //
 static inline int
@@ -156,7 +141,7 @@ write_signal_done(int event, NetHandler *nh, UnixNetVConnection *vc)
   if (write_signal_and_update(event, vc) == EVENT_DONE) {
     return EVENT_DONE;
   } else {
-    write_reschedule(nh, vc);
+    nh->run_queue.reschedule_write(vc);
     return EVENT_CONT;
   }
 }
@@ -646,7 +631,7 @@ UnixNetVConnection::net_write_io(NetHandler *nh)
   MUTEX_TRY_LOCK(lock, s->vio.mutex, thread);
 
   if (!lock.is_locked() || lock.get_mutex() != s->vio.mutex.get()) {
-    write_reschedule(nh, this);
+    nh->run_queue.reschedule_write(this);
     return;
   }
 
@@ -692,7 +677,7 @@ UnixNetVConnection::net_write_io(NetHandler *nh)
     if (write_signal_and_update(VC_EVENT_WRITE_READY, this) != EVENT_CONT) {
       return;
     } else if (c != s->vio.cont) { /* The write vio was updated in the handler */
-      write_reschedule(nh, this);
+      nh->run_queue.reschedule_write(this);
       return;
     }
 
@@ -740,7 +725,7 @@ UnixNetVConnection::net_write_io(NetHandler *nh)
       if ((needs & EVENTIO_WRITE) == EVENTIO_WRITE) {
         this->write.triggered = 0;
         nh->run_queue.write_ready_list.remove(this);
-        write_reschedule(nh, this);
+        nh->run_queue.reschedule_write(this);
       }
 
       if ((needs & EVENTIO_READ) == EVENTIO_READ) {
@@ -786,7 +771,7 @@ UnixNetVConnection::net_write_io(NetHandler *nh)
 
       // change of lock... don't look at shared variables!
       if (lock.get_mutex() != s->vio.mutex.get()) {
-        write_reschedule(nh, this);
+        nh->run_queue.reschedule_write(this);
         return;
       }
     }
@@ -802,7 +787,7 @@ UnixNetVConnection::net_write_io(NetHandler *nh)
 
     // The handler replaced the write VIO while writes were enabled, so nothing else requeues this VC.
     if (c != s->vio.cont) {
-      write_reschedule(nh, this);
+      nh->run_queue.reschedule_write(this);
       return;
     }
 
@@ -812,7 +797,7 @@ UnixNetVConnection::net_write_io(NetHandler *nh)
     }
 
     if ((needs & EVENTIO_WRITE) == EVENTIO_WRITE) {
-      write_reschedule(nh, this);
+      nh->run_queue.reschedule_write(this);
     }
 
     return;
@@ -954,7 +939,7 @@ UnixNetVConnection::readReschedule(NetHandler *nh)
 void
 UnixNetVConnection::writeReschedule(NetHandler *nh)
 {
-  write_reschedule(nh, this);
+  nh->run_queue.reschedule_write(this);
 }
 
 void
