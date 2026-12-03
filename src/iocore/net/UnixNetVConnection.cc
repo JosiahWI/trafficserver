@@ -54,17 +54,6 @@ DbgCtl dbg_ctl_iocore_net{"iocore_net"};
 // onto or off of the ready_list
 //
 static inline void
-read_reschedule(NetHandler *nh, UnixNetVConnection *vc)
-{
-  vc->ep.refresh(EVENTIO_READ);
-  if (vc->read.triggered && vc->read.enabled) {
-    nh->run_queue.read_ready_list.in_or_enqueue(vc);
-  } else {
-    nh->run_queue.read_ready_list.remove(vc);
-  }
-}
-
-static inline void
 write_reschedule(NetHandler *nh, UnixNetVConnection *vc)
 {
   vc->ep.refresh(EVENTIO_WRITE);
@@ -155,7 +144,7 @@ read_signal_done(int event, NetHandler *nh, UnixNetVConnection *vc)
   if (read_signal_and_update(event, vc) == EVENT_DONE) {
     return EVENT_DONE;
   } else {
-    read_reschedule(nh, vc);
+    nh->run_queue.reschedule_read(vc);
     return EVENT_CONT;
   }
 }
@@ -490,7 +479,7 @@ UnixNetVConnection::net_read_io(NetHandler *nh)
   MUTEX_TRY_LOCK(lock, s->vio.mutex, thread);
 
   if (!lock.is_locked()) {
-    read_reschedule(nh, this);
+    nh->run_queue.reschedule_read(this);
     return;
   }
 
@@ -623,7 +612,7 @@ UnixNetVConnection::net_read_io(NetHandler *nh)
 
       // change of lock... don't look at shared variables!
       if (lock.get_mutex() != s->vio.mutex.get()) {
-        read_reschedule(nh, this);
+        nh->run_queue.reschedule_read(this);
         return;
       }
     }
@@ -635,7 +624,7 @@ UnixNetVConnection::net_read_io(NetHandler *nh)
     return;
   }
 
-  read_reschedule(nh, this);
+  nh->run_queue.reschedule_read(this);
 }
 
 //
@@ -757,7 +746,7 @@ UnixNetVConnection::net_write_io(NetHandler *nh)
       if ((needs & EVENTIO_READ) == EVENTIO_READ) {
         this->read.triggered = 0;
         nh->run_queue.read_ready_list.remove(this);
-        read_reschedule(nh, this);
+        nh->run_queue.reschedule_read(this);
       }
 
       return;
@@ -803,7 +792,7 @@ UnixNetVConnection::net_write_io(NetHandler *nh)
     }
 
     if ((needs & EVENTIO_READ) == EVENTIO_READ) {
-      read_reschedule(nh, this);
+      nh->run_queue.reschedule_read(this);
     }
 
     // A POST half-close in the handler shut down the write side; nothing is left to write.
@@ -959,7 +948,7 @@ UnixNetVConnection::readSignalAndUpdate(int event)
 void
 UnixNetVConnection::readReschedule(NetHandler *nh)
 {
-  read_reschedule(nh, this);
+  nh->run_queue.reschedule_read(this);
 }
 
 void
