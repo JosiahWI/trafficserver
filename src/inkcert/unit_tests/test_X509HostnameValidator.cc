@@ -33,7 +33,7 @@
 #include "tscore/Diags.h"
 #include "tscore/ink_resource.h"
 #include "tscore/ink_queue.h"
-#include "tscore/X509HostnameValidator.h"
+#include "inkcert/X509HostnameValidator.h"
 
 #include "tsutil/PostScript.h"
 
@@ -105,7 +105,7 @@ load_cert_from_string(const char *cert_string)
   return PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
 }
 
-TEST_CASE("CN_match", "[libts][X509HostnameValidator]")
+TEST_CASE("CN_match", "[inkcert][X509HostnameValidator]")
 {
   char          *matching;
   X509          *x = load_cert_from_string(test_certificate_cn);
@@ -118,7 +118,7 @@ TEST_CASE("CN_match", "[libts][X509HostnameValidator]")
   ats_free(matching);
 }
 
-TEST_CASE("bad_wildcard_SANs", "[libts][X509HostnameValidator]")
+TEST_CASE("bad_wildcard_SANs", "[inkcert][X509HostnameValidator]")
 {
   X509          *x = load_cert_from_string(test_certificate_bad_sans);
   ts::PostScript x_defer([&]() -> void { X509_free(x); });
@@ -131,7 +131,7 @@ TEST_CASE("bad_wildcard_SANs", "[libts][X509HostnameValidator]")
   REQUIRE(validate_hostname(x, "a.b", true, nullptr) == false);
 }
 
-TEST_CASE("wildcard_SAN_and_CN", "[libts][X509HostnameValidator]")
+TEST_CASE("wildcard_SAN_and_CN", "[inkcert][X509HostnameValidator]")
 {
   char          *matching;
   X509          *x = load_cert_from_string(test_certificate_cn_and_SANs);
@@ -149,7 +149,7 @@ TEST_CASE("wildcard_SAN_and_CN", "[libts][X509HostnameValidator]")
   ats_free(matching);
 }
 
-TEST_CASE("IDNA_hostnames", "[libts][X509HostnameValidator]")
+TEST_CASE("IDNA_hostnames", "[inkcert][X509HostnameValidator]")
 {
   char          *matching;
   X509          *x = load_cert_from_string(test_certificate_cn_and_SANs);
@@ -164,7 +164,7 @@ TEST_CASE("IDNA_hostnames", "[libts][X509HostnameValidator]")
   REQUIRE(validate_hostname(x, "xn--foobar.trafficserver.net", false, &matching) == false);
 }
 
-TEST_CASE("middle_label_match", "[libts][X509HostnameValidator]")
+TEST_CASE("middle_label_match", "[inkcert][X509HostnameValidator]")
 {
   char          *matching;
   X509          *x = load_cert_from_string(test_certificate_cn_and_SANs);

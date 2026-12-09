@@ -27,7 +27,7 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
-#include "tscore/X509HostnameValidator.h"
+#include "inkcert/X509HostnameValidator.h"
 #include "tscore/ink_assert.h"
 #include "tscore/ink_memory.h"
 

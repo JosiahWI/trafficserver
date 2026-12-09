@@ -22,7 +22,7 @@
   limitations under the License.
  */
 
-#include <tscore/X509HostnameValidator.h>
+#include "inkcert/X509HostnameValidator.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -59,7 +59,7 @@ constexpr std::string_view printable_v4{"ABCD", 4};
 constexpr std::string_view loopback_v6{"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 16};
 } // namespace
 
-TEST_CASE("has_ip_san matches an iPAddress subjectAltName with the same octets", "[libts][X509HostnameValidator]")
+TEST_CASE("has_ip_san matches an iPAddress subjectAltName with the same octets", "[inkcert][X509HostnameValidator]")
 {
   X509 *cert = make_cert("unrelated.example", SubjectAltName{GEN_IPADD, loopback_v4});
 
@@ -67,7 +67,7 @@ TEST_CASE("has_ip_san matches an iPAddress subjectAltName with the same octets",
   X509_free(cert);
 }
 
-TEST_CASE("has_ip_san does not match a common name whose text equals the address octets", "[libts][X509HostnameValidator]")
+TEST_CASE("has_ip_san does not match a common name whose text equals the address octets", "[inkcert][X509HostnameValidator]")
 {
   X509 *cert = make_cert("ABCD", std::nullopt);
 
@@ -75,7 +75,7 @@ TEST_CASE("has_ip_san does not match a common name whose text equals the address
   X509_free(cert);
 }
 
-TEST_CASE("has_ip_san does not match an iPAddress subjectAltName for a different address", "[libts][X509HostnameValidator]")
+TEST_CASE("has_ip_san does not match an iPAddress subjectAltName for a different address", "[inkcert][X509HostnameValidator]")
 {
   X509 *cert = make_cert("unrelated.example", SubjectAltName{GEN_IPADD, other_v4});
 
@@ -84,7 +84,7 @@ TEST_CASE("has_ip_san does not match an iPAddress subjectAltName for a different
 }
 
 TEST_CASE("has_ip_san does not match a dNSName subjectAltName whose text equals the address octets",
-          "[libts][X509HostnameValidator]")
+          "[inkcert][X509HostnameValidator]")
 {
   X509 *cert = make_cert("unrelated.example", SubjectAltName{GEN_DNS, "ABCD"});
 
@@ -92,7 +92,7 @@ TEST_CASE("has_ip_san does not match a dNSName subjectAltName whose text equals 
   X509_free(cert);
 }
 
-TEST_CASE("has_ip_san matches an IPv6 iPAddress subjectAltName with the same octets", "[libts][X509HostnameValidator]")
+TEST_CASE("has_ip_san matches an IPv6 iPAddress subjectAltName with the same octets", "[inkcert][X509HostnameValidator]")
 {
   X509 *cert = make_cert("unrelated.example", SubjectAltName{GEN_IPADD, loopback_v6});
 

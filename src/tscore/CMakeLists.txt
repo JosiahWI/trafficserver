@@ -56,7 +56,6 @@ add_library(
   Throttler.cc
   Tokenizer.cc
   Version.cc
-  X509HostnameValidator.cc
   hugepages.cc
   ink_args.cc
   ink_assert.cc
@@ -193,7 +192,6 @@ if(BUILD_TESTING)
     unit_tests/test_ArgParser_MutexGroup.cc
     unit_tests/test_ArgParser_OptionDependencies.cc
     unit_tests/test_Allocator.cc
-    unit_tests/test_X509IpSan.cc
   )
   target_link_libraries(
     test_tscore

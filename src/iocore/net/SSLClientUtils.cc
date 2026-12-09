@@ -34,7 +34,7 @@
 #include "tscore/SimpleTokenizer.h"
 #include "tscore/Filenames.h"
 #include "tscore/LogMessage.h"
-#include "tscore/X509HostnameValidator.h"
+#include "inkcert/X509HostnameValidator.h"
 
 #include <openssl/err.h>
 #include <openssl/pem.h>
